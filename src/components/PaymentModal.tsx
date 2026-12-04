@@ -152,14 +152,28 @@ export default function PaymentModal({
               <p className="text-xs font-semibold text-blue-500 dark:text-blue-300">
                 {settings.qrPaymentLabel}
               </p>
+              <p className="mt-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Receiver: {settings.receiverName}
+              </p>
               <p className="text-lg font-black mt-0.5">
                 {item.name} — <span className="text-cyan-400">Rs {item.priceRs}</span>
               </p>
               <div className="mx-auto mt-3 inline-block rounded-xl bg-white p-3 shadow">
-                <QRCodeSVG value={qrPayload} size={150} />
+                {settings.qrImageUrl ? (
+                  <img
+                    src={settings.qrImageUrl}
+                    alt="Payment QR"
+                    className="mx-auto h-44 w-44 rounded-lg object-contain"
+                  />
+                ) : (
+                  <QRCodeSVG value={qrPayload} size={150} />
+                )}
               </div>
               <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
                 ID: {settings.qrPaymentId}
+              </p>
+              <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+                {settings.paymentInstructions}
               </p>
             </div>
 

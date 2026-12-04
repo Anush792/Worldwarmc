@@ -67,6 +67,9 @@ export interface ServerSettings {
   adminEmail: string;
   qrPaymentLabel: string;
   qrPaymentId: string;
+  receiverName: string;
+  qrImageUrl: string;
+  paymentInstructions: string;
 }
 
 export const DEFAULT_SETTINGS: ServerSettings = {
@@ -79,6 +82,10 @@ export const DEFAULT_SETTINGS: ServerSettings = {
   adminEmail: "eggchan@worldwarmc.net",
   qrPaymentLabel: "WorldWarMC Official Store (eSewa / Khalti / UPI)",
   qrPaymentId: "worldwarmc-pay@eggchan",
+  receiverName: "Eggchan",
+  qrImageUrl: "",
+  paymentInstructions:
+    "Scan the QR with eSewa, Khalti, or Bank app and enter your Transaction Ref below.",
 };
 
 export const DEFAULT_KITS: Kit[] = [

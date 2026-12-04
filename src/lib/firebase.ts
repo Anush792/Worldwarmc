@@ -67,7 +67,9 @@ export function subscribeServerState(callbacks: {
   }
 
   const unsubSettings = onSnapshot(doc(db, "config", "settings"), (snap) => {
-    if (snap.exists()) callbacks.onSettings(snap.data() as ServerSettings);
+    if (snap.exists()) {
+      callbacks.onSettings({ ...DEFAULT_SETTINGS, ...snap.data() } as ServerSettings);
+    }
     else callbacks.onSettings(DEFAULT_SETTINGS);
   });
 

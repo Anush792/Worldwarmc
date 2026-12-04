@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { QRCodeSVG } from "qrcode.react";
 import {
   Kit,
   LeaderboardData,
@@ -25,7 +26,7 @@ interface AdminPanelProps {
   onUpdateEvents: (events: ServerEvent[]) => void;
   onUpdateOrderStatus: (id: string, status: PaymentOrder["status"]) => void;
   onDeleteOrder: (id: string) => void;
-  onUpdateSettings: (settings: ServerSettings) => void;
+  onUpdateSettings: (settings: ServerSettings) => Promise<void>;
 }
 
 export default function AdminPanel({
@@ -47,8 +48,98 @@ export default function AdminPanel({
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [tab, setTab] = useState<
-    "orders" | "kits" | "leaderboard" | "rules" | "events" | "settings"
+    "orders" | "kits" | "leaderboard" | "rules" | "events" | "payment" | "settings"
   >("orders");
+  const settingsRef = useRef(settings);
+  const [paymentSaved, setPaymentSaved] = useState(false);
+  const [settingsError, setSettingsError] = useState("");
+  const [compressingQr, setCompressingQr] = useState(false);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
+
+  const persistSettings = async (nextSettings: ServerSettings) => {
+    settingsRef.current = nextSettings;
+    setPaymentSaved(false);
+    setSettingsError("");
+    try {
+      await onUpdateSettings(nextSettings);
+      return true;
+    } catch {
+      setSettingsError("Unable to save settings. Check the Firebase connection and try again.");
+      return false;
+    }
+  };
+
+  const updatePaymentSetting = <K extends keyof ServerSettings>(
+    key: K,
+    value: ServerSettings[K]
+  ) => {
+    void persistSettings({ ...settingsRef.current, [key]: value });
+  };
+
+  const handleQrImageUpload = async (
+    event: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+
+    setSettingsError("");
+    setPaymentSaved(false);
+    setCompressingQr(true);
+    const objectUrl = URL.createObjectURL(file);
+
+    try {
+      if (!file.type.startsWith("image/")) {
+        throw new Error("Choose a valid image file.");
+      }
+
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error("Unable to read the selected image."));
+        image.src = objectUrl;
+      });
+
+      const scale = Math.min(1, 400 / image.naturalWidth, 400 / image.naturalHeight);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Unable to process the selected image.");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+      const maxDataUrlLength = 200 * 1024;
+      let dataUrl = canvas.toDataURL("image/png");
+      if (dataUrl.length >= maxDataUrlLength) {
+        const compressedImage = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2]
+          .map((quality) => canvas.toDataURL("image/jpeg", quality))
+          .find((candidate) => candidate.length < maxDataUrlLength);
+        if (!compressedImage) {
+          throw new Error("The QR image could not be compressed below 200 KB.");
+        }
+        dataUrl = compressedImage;
+      }
+
+      const saved = await persistSettings({
+        ...settingsRef.current,
+        qrImageUrl: dataUrl,
+      });
+      if (!saved) return;
+    } catch (uploadError) {
+      setSettingsError(
+        uploadError instanceof Error
+          ? uploadError.message
+          : "Unable to process the selected image."
+      );
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+      input.value = "";
+      setCompressingQr(false);
+    }
+  };
 
   // Quick add states
   const [lbCategory, setLbCategory] =
@@ -142,6 +233,7 @@ export default function AdminPanel({
             ["leaderboard", "Leaderboard"],
             ["rules", "Rules"],
             ["events", "Events"],
+            ["payment", "Payment QR"],
             ["settings", "Settings"],
           ] as const
         ).map(([id, label]) => (
@@ -495,14 +587,130 @@ export default function AdminPanel({
           </div>
         )}
 
+        {tab === "payment" && (
+          <div className="space-y-5">
+            <h3 className="text-lg font-extrabold">Payment System Settings</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-bold mb-1">Receiver Name</label>
+                <input
+                  value={settings.receiverName}
+                  onChange={(e) =>
+                    updatePaymentSetting("receiverName", e.target.value)
+                  }
+                  className="w-full rounded-lg border border-blue-500/30 bg-slate-50 dark:bg-[#05070e] px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  Payment Method / Label
+                </label>
+                <input
+                  value={settings.qrPaymentLabel}
+                  onChange={(e) =>
+                    updatePaymentSetting("qrPaymentLabel", e.target.value)
+                  }
+                  placeholder="eSewa / Khalti / UPI"
+                  className="w-full rounded-lg border border-blue-500/30 bg-slate-50 dark:bg-[#05070e] px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold mb-1">
+                  Payment ID / Phone / Account
+                </label>
+                <input
+                  value={settings.qrPaymentId}
+                  onChange={(e) =>
+                    updatePaymentSetting("qrPaymentId", e.target.value)
+                  }
+                  className="w-full rounded-lg border border-blue-500/30 bg-slate-50 dark:bg-[#05070e] px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold mb-1">
+                  Payment Instructions
+                </label>
+                <textarea
+                  value={settings.paymentInstructions}
+                  onChange={(e) =>
+                    updatePaymentSetting("paymentInstructions", e.target.value)
+                  }
+                  rows={3}
+                  className="w-full rounded-lg border border-blue-500/30 bg-slate-50 dark:bg-[#05070e] px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="sm:col-span-2 space-y-3">
+                <label className="block text-xs font-bold">Custom QR Image</label>
+                <input
+                  type="text"
+                  value={settings.qrImageUrl}
+                  onChange={(e) =>
+                    updatePaymentSetting("qrImageUrl", e.target.value)
+                  }
+                  placeholder="Image URL or data URL"
+                  className="w-full rounded-lg border border-blue-500/30 bg-slate-50 dark:bg-[#05070e] px-3 py-2 text-sm"
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    type="file"
+                    accept="image/*"
+                    disabled={compressingQr}
+                    onChange={handleQrImageUpload}
+                    className="block w-full text-sm text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-2 file:text-xs file:font-bold file:text-white hover:file:bg-blue-500 disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    disabled={!settings.qrImageUrl || compressingQr}
+                    onClick={() => updatePaymentSetting("qrImageUrl", "")}
+                    className="rounded-lg border border-red-500/40 px-3 py-2 text-xs font-bold text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                  >
+                    Remove Custom QR
+                  </button>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Uploaded images are resized to at most 400 × 400 and compressed below 200 KB.
+                </p>
+                <div className="flex min-h-48 items-center justify-center rounded-xl border border-blue-500/20 bg-white p-4 dark:bg-[#05070e]">
+                  {settings.qrImageUrl ? (
+                    <img
+                      src={settings.qrImageUrl}
+                      alt="Payment QR preview"
+                      className="h-44 w-44 rounded-lg object-contain"
+                    />
+                  ) : (
+                    <QRCodeSVG
+                      value={`WORLDWARMC|PAY:${settings.qrPaymentId}`}
+                      size={176}
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {settingsError && (
+              <p role="alert" className="text-sm text-red-400">
+                {settingsError}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={compressingQr}
+              onClick={async () => {
+                if (await persistSettings(settingsRef.current)) setPaymentSaved(true);
+              }}
+              className="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-blue-500 disabled:opacity-50"
+            >
+              {paymentSaved ? "Saved!" : "Save Payment Settings"}
+            </button>
+          </div>
+        )}
+
         {tab === "settings" && (
           <div className="grid gap-4 sm:grid-cols-2">
             {(
               [
                 ["serverIp", "Server IP"],
                 ["adminEmail", "Admin Notification Email"],
-                ["qrPaymentLabel", "QR Payment Label"],
-                ["qrPaymentId", "QR Payment ID"],
                 ["discordUrl", "Discord Link"],
                 ["youtubeUrl", "YouTube Link"],
               ] as const
@@ -512,12 +720,20 @@ export default function AdminPanel({
                 <input
                   value={settings[key]}
                   onChange={(e) =>
-                    onUpdateSettings({ ...settings, [key]: e.target.value })
+                    void persistSettings({
+                      ...settingsRef.current,
+                      [key]: e.target.value,
+                    })
                   }
                   className="w-full rounded-lg border border-blue-500/30 bg-slate-50 dark:bg-[#05070e] px-3 py-2 text-sm"
                 />
               </div>
             ))}
+            {settingsError && (
+              <p role="alert" className="text-sm text-red-400 sm:col-span-2">
+                {settingsError}
+              </p>
+            )}
           </div>
         )}
       </div>

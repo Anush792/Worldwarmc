@@ -160,9 +160,9 @@ export default function HomePage() {
             setOrders((prev) => prev.filter((o) => o.id !== id));
             deleteOrderInFirestore(id);
           }}
-          onUpdateSettings={(next) => {
+          onUpdateSettings={async (next) => {
             setSettings(next);
-            saveConfigDoc("settings", next);
+            await saveConfigDoc("settings", next);
           }}
         />
       </main>
