@@ -1,10 +1,66 @@
 import { NextResponse } from "next/server";
 import nodemailer from "nodemailer";
 
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const MAX_NOTICES_PER_WINDOW = 2;
+const requestsByIp = new Map<string, number[]>();
+
 export async function POST(req: Request) {
+  const now = Date.now();
+  requestsByIp.forEach((timestamps, ip) => {
+    const activeTimestamps = timestamps.filter(
+      (timestamp: number) => now - timestamp < RATE_LIMIT_WINDOW_MS
+    );
+    if (activeTimestamps.length) requestsByIp.set(ip, activeTimestamps);
+    else requestsByIp.delete(ip);
+  });
+
+  const ip =
+    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const requestTimestamps = requestsByIp.get(ip) || [];
+  if (requestTimestamps.length >= MAX_NOTICES_PER_WINDOW) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          "Too many payment notices. Please wait 10 minutes before trying again.",
+      },
+      { status: 429 }
+    );
+  }
+  requestsByIp.set(ip, [...requestTimestamps, now]);
+
   try {
     const body = await req.json();
     const { playerName, discordTag, itemName, amountRs, txnNote, adminEmail } = body;
+
+    if (
+      typeof playerName !== "string" ||
+      !/^[a-zA-Z0-9_]{3,16}$/.test(playerName)
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "Player name must be 3-16 letters, numbers, or underscores." },
+        { status: 400 }
+      );
+    }
+
+    if (typeof txnNote !== "string" || txnNote.trim().length < 4) {
+      return NextResponse.json(
+        { ok: false, error: "Transaction reference must be at least 4 characters." },
+        { status: 400 }
+      );
+    }
+
+    if (
+      typeof amountRs !== "number" ||
+      !Number.isFinite(amountRs) ||
+      amountRs <= 0
+    ) {
+      return NextResponse.json(
+        { ok: false, error: "Amount must be greater than zero." },
+        { status: 400 }
+      );
+    }
 
     const targetEmail = adminEmail || process.env.ADMIN_NOTIFY_EMAIL;
 

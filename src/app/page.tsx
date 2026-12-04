@@ -75,7 +75,25 @@ export default function HomePage() {
     itemName: string;
     amountRs: number;
     txnNote: string;
-  }) => {
+  }): Promise<string | null> => {
+    let response: Response;
+    try {
+      response = await fetch("/api/notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, adminEmail: settings.adminEmail }),
+      });
+    } catch {
+      return "Unable to send payment notice. Please try again.";
+    }
+
+    if (!response.ok) {
+      const result = await response.json().catch(() => null);
+      return typeof result?.error === "string"
+        ? result.error
+        : "Failed to send payment notice.";
+    }
+
     const newOrder: Omit<PaymentOrder, "id"> = {
       ...payload,
       status: "Pending",
@@ -83,16 +101,7 @@ export default function HomePage() {
     };
     const id = await createOrderInFirestore(newOrder);
     setOrders((prev) => [{ id, ...newOrder }, ...prev]);
-
-    try {
-      await fetch("/api/notify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...payload, adminEmail: settings.adminEmail }),
-      });
-    } catch {
-      // Logged in Admin Panel even if email SMTP is not configured
-    }
+    return null;
   };
 
   return (
@@ -166,6 +175,7 @@ export default function HomePage() {
       <PaymentModal
         item={checkoutItem}
         settings={settings}
+        orders={orders}
         onClose={() => setCheckoutItem(null)}
         onConfirmPayment={handleConfirmPayment}
       />

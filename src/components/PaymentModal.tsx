@@ -2,12 +2,13 @@
 
 import React, { useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
-import { ServerSettings } from "@/data/serverData";
+import { PaymentOrder, ServerSettings } from "@/data/serverData";
 import { X, CheckCircle2, QrCode, Send } from "lucide-react";
 
 interface PaymentModalProps {
   item: { name: string; priceRs: number } | null;
   settings: ServerSettings;
+  orders: PaymentOrder[];
   onClose: () => void;
   onConfirmPayment: (payload: {
     playerName: string;
@@ -15,12 +16,13 @@ interface PaymentModalProps {
     itemName: string;
     amountRs: number;
     txnNote: string;
-  }) => Promise<void>;
+  }) => Promise<string | null>;
 }
 
 export default function PaymentModal({
   item,
   settings,
+  orders,
   onClose,
   onConfirmPayment,
 }: PaymentModalProps) {
@@ -29,6 +31,7 @@ export default function PaymentModal({
   const [txnNote, setTxnNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!item) return null;
 
@@ -36,17 +39,80 @@ export default function PaymentModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!playerName.trim()) return;
+    const normalizedPlayerName = playerName.trim();
+    const normalizedTxnNote = txnNote.trim();
+
+    if (!/^[a-zA-Z0-9_]{3,16}$/.test(normalizedPlayerName)) {
+      setError("Player name must be 3-16 letters, numbers, or underscores.");
+      return;
+    }
+    if (normalizedTxnNote.length < 4) {
+      setError("Transaction reference must be at least 4 characters.");
+      return;
+    }
+
+    try {
+      const lastOrderAt = localStorage.getItem("wwmc_last_order_at");
+      const lastOrderTimestamp = Number(lastOrderAt);
+      if (
+        lastOrderAt &&
+        Number.isFinite(lastOrderTimestamp) &&
+        Date.now() - lastOrderTimestamp < 5 * 60 * 1000
+      ) {
+        setError("Please wait 5 minutes before submitting another payment notice.");
+        return;
+      }
+    } catch {
+      // Continue if browser storage is unavailable.
+    }
+
+    const normalizedPlayerNameLower = normalizedPlayerName.toLowerCase();
+    const pendingOrdersForPlayer = orders.filter(
+      (order) =>
+        order.status === "Pending" &&
+        order.playerName.toLowerCase() === normalizedPlayerNameLower
+    ).length;
+    if (pendingOrdersForPlayer >= 2) {
+      setError("You already have 2 pending orders for this player.");
+      return;
+    }
+
+    const normalizedTxnNoteLower = normalizedTxnNote.toLowerCase();
+    if (
+      orders.some(
+        (order) => order.txnNote.trim().toLowerCase() === normalizedTxnNoteLower
+      )
+    ) {
+      setError("This transaction reference has already been submitted.");
+      return;
+    }
+
     setSubmitting(true);
-    await onConfirmPayment({
-      playerName: playerName.trim(),
-      discordTag: discordTag.trim() || "Not provided",
-      itemName: item.name,
-      amountRs: item.priceRs,
-      txnNote: txnNote.trim() || "QR Paid",
-    });
-    setSubmitting(false);
-    setSubmitted(true);
+    setError(null);
+    try {
+      const result = await onConfirmPayment({
+        playerName: normalizedPlayerName,
+        discordTag: discordTag.trim() || "Not provided",
+        itemName: item.name,
+        amountRs: item.priceRs,
+        txnNote: normalizedTxnNote,
+      });
+      if (result !== null) {
+        setError(result);
+        return;
+      }
+
+      try {
+        localStorage.setItem("wwmc_last_order_at", String(Date.now()));
+      } catch {
+        // The payment notice and order have already succeeded.
+      }
+      setSubmitted(true);
+    } catch {
+      setError("Unable to submit payment notice. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -76,7 +142,7 @@ export default function PaymentModal({
             </button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             <div className="flex items-center gap-2">
               <QrCode className="h-5 w-5 text-blue-500" />
               <h3 className="text-lg font-extrabold">Scan QR to Pay</h3>
@@ -104,7 +170,10 @@ export default function PaymentModal({
               <input
                 required
                 value={playerName}
-                onChange={(e) => setPlayerName(e.target.value)}
+                onChange={(e) => {
+                  setPlayerName(e.target.value);
+                  setError(null);
+                }}
                 placeholder="e.g. Steve_NP"
                 className="w-full rounded-lg border border-blue-500/30 bg-slate-50 dark:bg-[#05070e] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
               />
@@ -123,13 +192,24 @@ export default function PaymentModal({
               <div>
                 <label className="block text-xs font-bold mb-1">Txn Ref / Note</label>
                 <input
+                  required
+                  minLength={4}
                   value={txnNote}
-                  onChange={(e) => setTxnNote(e.target.value)}
+                  onChange={(e) => {
+                    setTxnNote(e.target.value);
+                    setError(null);
+                  }}
                   placeholder="Last 4 digits"
                   className="w-full rounded-lg border border-blue-500/30 bg-slate-50 dark:bg-[#05070e] px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
             </div>
+
+            {error && (
+              <p role="alert" className="text-sm text-red-500">
+                {error}
+              </p>
+            )}
 
             <button
               type="submit"
